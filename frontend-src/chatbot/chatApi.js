@@ -1,0 +1,16 @@
+// Talks to the AURA FastAPI service. The Gemini key lives ONLY on that server, never in the browser.
+const BASE = import.meta.env.VITE_AURA_API_URL || 'http://localhost:8000';
+
+export async function sendChat(kind, message, history, token) {
+  const res = await fetch(`${BASE}/chat/${kind}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ message, history: history.slice(-8).map(({ role, content }) => ({ role, content })) }),
+  });
+  if (!res.ok) {
+    let detail = 'Something went wrong. Please try again.';
+    try { detail = (await res.json()).detail || detail; } catch { /* keep default */ }
+    throw new Error(typeof detail === 'string' ? detail : 'Please check your message and try again.');
+  }
+  return res.json(); // { reply, tools_used, demo_data, request_id }
+}
