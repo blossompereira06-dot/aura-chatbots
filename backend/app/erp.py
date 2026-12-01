@@ -28,6 +28,11 @@ SCHEMA = {
     "expenses": "expenses",                   # PROPOSED
     "customer_invoices": "customer_invoices", # PROPOSED
     "public_catalog": "public_catalog",       # PROPOSED view (safe columns only)
+    "inventory": "inventory",                 # exists (sku, product_name, quantity_on_hand, location). reorder_level is OPTIONAL
+    "vendors": "vendors",                     # exists
+    "vendor_evaluations": "vendor_evaluations",   # exists
+    "vendor_ai_scores": "vendor_ai_scores",       # exists
+    "procurement_requests": "procurement_requests",  # exists (restock requests)
 }
 SPEND_STATUSES = "(sent,partially_received,received,closed)"   # draft/cancelled are not spend
 OPEN_PO_STATUSES = "(draft,sent,partially_received)"
@@ -44,9 +49,25 @@ class Postgrest:
         if r.status_code == 200:
             return r.json()
         body = r.text[:300]
-        if r.status_code == 404 or any(c in body for c in ("PGRST205", "42P01", "42703")):
+        # Only a genuine "table/column missing" answer means "data not in the ERP yet".
+        if any(c in body for c in ("PGRST205", "42P01", "42703")):
             raise Unavailable(f"'{table}' (or a column in it) does not exist in the ERP yet")
+        if r.status_code == 404:   # no error code = wrong URL, not a missing table: do not hide it as "not connected"
+            raise ErpError(f"ERP endpoint not found for {table}: check SUPABASE_URL")
         raise ErpError(f"ERP returned {r.status_code} for {table}")
+
+
+    def rpc(self, fn: str, args: dict) -> Any:
+        """Call a database function (PostgREST /rpc). Read-only functions only."""
+        r = self.http.post(f"{self.base}/rpc/{fn}", json=args, headers={**self.headers, "Content-Type": "application/json"})
+        if r.status_code == 200:
+            return r.json()
+        body = r.text[:300]
+        if "PGRST202" in body or "42883" in body:
+            raise Unavailable(f"database function '{fn}' does not exist in the ERP yet")
+        if r.status_code == 404:
+            raise ErpError(f"ERP endpoint not found for {fn}: check SUPABASE_URL")
+        raise ErpError(f"ERP returned {r.status_code} for {fn}")
 
 
 def _sum(rows: list[dict], key: str) -> float:
@@ -60,6 +81,14 @@ class SupabaseSource:
         self.pg = pg
 
     # ---------- finance ----------
+    def finance_summary(self, start: date, end: date) -> dict:
+        """One consistent profit definition shared with the dashboard (see sql 010: finance_summary)."""
+        rows = self.pg.rpc("finance_summary", {"p_from": str(start), "p_to": str(end)})
+        r = rows[0] if isinstance(rows, list) and rows else (rows if isinstance(rows, dict) else None)
+        if not r:
+            raise Unavailable("finance_summary returned no data")
+        return {k: float(r[k] or 0) for k in ("revenue", "cogs", "gross_profit", "expenses", "net_profit", "procurement_spend")} | {"orders": int(r["orders"] or 0)}
+
     def procurement(self, start: date, end: date) -> dict:
         rows = self.pg.get(SCHEMA["purchase_orders"], [
             ("select", "po_number,status,total_amount,order_date,vendors(name)"),
@@ -112,6 +141,65 @@ class SupabaseSource:
         return {"total_outstanding": _sum(rows, "amount"), "count": len(rows),
                 "overdue_count": sum(1 for r in rows if r["status"] == "overdue"),
                 "invoices": rows[:10]}
+
+    # ---------- manager / operations (stock, suppliers, restock) ----------
+    def stock_level(self, term: str, limit: int = 8) -> list[dict]:
+        rows = self.pg.get(SCHEMA["inventory"], [
+            ("select", "sku,product_name,quantity_on_hand,location"),
+            ("or", f"(product_name.ilike.*{term}*,sku.ilike.*{term}*)"), ("limit", str(limit))])
+        return [{"sku": r["sku"], "product": r["product_name"], "quantity": float(r["quantity_on_hand"]),
+                 "location": r.get("location")} for r in rows]
+
+    def low_stock(self, threshold: float) -> dict:
+        try:   # preferred: each item's own reorder level (column is optional in the ERP today)
+            rows = self.pg.get(SCHEMA["inventory"], [
+                ("select", "sku,product_name,quantity_on_hand,reorder_level"), ("limit", "2000")])
+            low = [r for r in rows if r.get("reorder_level") is not None
+                   and float(r["quantity_on_hand"]) <= float(r["reorder_level"])]
+            basis = "quantity at or below each item's reorder level"
+        except Unavailable:   # fallback: one simple threshold, stated honestly
+            low = self.pg.get(SCHEMA["inventory"], [
+                ("select", "sku,product_name,quantity_on_hand"), ("quantity_on_hand", f"lte.{threshold:g}"),
+                ("order", "quantity_on_hand.asc"), ("limit", "50")])
+            basis = f"simple threshold (quantity <= {threshold:g}); reorder levels are not set up in the ERP yet"
+        items = sorted(({"sku": r["sku"], "product": r["product_name"], "quantity": float(r["quantity_on_hand"]),
+                         "reorder_level": r.get("reorder_level")} for r in low), key=lambda x: x["quantity"])
+        return {"basis": basis, "count": len(items), "items": items[:15]}
+
+    def suppliers(self, query: str | None, limit: int = 10) -> list[dict]:
+        params = [("select", "name,status,rating,payment_terms,phone,email,is_verified,source_type"),
+                  ("status", "eq.active"), ("order", "rating.desc"), ("limit", str(limit))]
+        if query:
+            params.append(("name", f"ilike.*{query}*"))
+        return self.pg.get(SCHEMA["vendors"], params)
+
+    def supplier_performance(self, name: str) -> dict | None:
+        vs = self.pg.get(SCHEMA["vendors"], [("select", "id,name,status,rating"), ("name", f"ilike.*{name}*"), ("limit", "1")])
+        if not vs:
+            return None
+        v = vs[0]
+        ev = self.pg.get(SCHEMA["vendor_evaluations"], [
+            ("select", "quality_score,delivery_score,cost_score,overall_rating,evaluation_date"),
+            ("vendor_id", f"eq.{v['id']}"), ("order", "evaluation_date.desc"), ("limit", "20")])
+        avg = lambda k: round(sum(float(e[k]) for e in ev) / len(ev), 2) if ev else None
+        try:
+            ai = self.pg.get(SCHEMA["vendor_ai_scores"], [
+                ("select", "composite_score,risk_score,confidence,evaluated_at"),
+                ("vendor_id", f"eq.{v['id']}"), ("order", "evaluated_at.desc"), ("limit", "1")])
+        except Unavailable:
+            ai = []
+        return {"vendor": v["name"], "status": v["status"], "rating_out_of_5": v.get("rating"),
+                "evaluations_count": len(ev), "avg_quality": avg("quality_score"), "avg_delivery": avg("delivery_score"),
+                "avg_cost": avg("cost_score"), "avg_overall": avg("overall_rating"),
+                "latest_ai_score": ai[0] if ai else None,
+                "scale_note": "evaluation scores are 1-5; AI composite/risk/confidence are 0-1"}
+
+    def pending_restock_requests(self) -> list[dict]:
+        rows = self.pg.get(SCHEMA["procurement_requests"], [
+            ("select", "request_number,title,total_estimate,required_date,status,vendors(name)"),
+            ("status", "eq.pending"), ("order", "created_at.desc"), ("limit", "15")])
+        return [{"request_number": r["request_number"], "title": r["title"], "vendor": (r.get("vendors") or {}).get("name"),
+                 "estimate": float(r.get("total_estimate") or 0), "required_date": r.get("required_date")} for r in rows]
 
     # ---------- customer ----------
     def search_products(self, term: str, category: str | None, limit: int = 8) -> list[dict]:
@@ -168,6 +256,42 @@ class MockSource:
         return {"total_outstanding": 42700, "count": 2, "overdue_count": 1, "invoices": [
             {"invoice_number": "INV-3312", "customer_name": "Sunrise Caterers", "amount": 24500, "due_date": "2026-10-10", "status": "due"},
             {"invoice_number": "INV-3308", "customer_name": "Bandra Café", "amount": 18200, "due_date": "2026-09-30", "status": "overdue"}]}
+
+    INVENTORY = [("GR-1001", "Basmati Rice 5kg", 86, 20), ("GR-1002", "Toor Dal 1kg", 14, 25), ("GR-1003", "Sunflower Oil 1L", 52, 30),
+                 ("BV-2001", "Masala Chai 500g", 0, 15), ("BV-2002", "Cold Coffee 200ml", 140, 60), ("HH-3001", "Dish Wash Gel 750ml", 8, 20),
+                 ("HH-3002", "Detergent Powder 2kg", 64, 25), ("PC-4001", "Herbal Shampoo 340ml", 33, 15),
+                 ("ST-5001", "Notebook A4 (6 pack)", 47, 20), ("ST-5002", "Gel Pens (10 pack)", 9, 15)]
+    SUPPLIERS = [("FreshFarm Distributors", 4.6, "Net 30"), ("Sunrise FMCG", 4.1, "Net 15"), ("Kohinoor Beverages", 4.3, "Net 30"),
+                 ("CleanCo Supplies", 3.7, "Advance"), ("Urban Stationers", 4.0, "Net 30")]
+
+    def stock_level(self, term, limit=8):
+        t = term.lower()
+        return [{"sku": s, "product": n, "quantity": float(q), "location": "Main store"}
+                for s, n, q, _ in self.INVENTORY if t in n.lower() or t in s.lower()][:limit]
+
+    def low_stock(self, threshold):
+        items = sorted(({"sku": s, "product": n, "quantity": float(q), "reorder_level": r}
+                        for s, n, q, r in self.INVENTORY if q <= r), key=lambda x: x["quantity"])
+        return {"basis": "quantity at or below each item's reorder level", "count": len(items), "items": items}
+
+    def suppliers(self, query, limit=10):
+        q = (query or "").lower()
+        return [{"name": n, "status": "active", "rating": r, "payment_terms": t, "phone": "+91 90000 00001 (demo)",
+                 "email": "orders@example.invalid", "is_verified": True, "source_type": "existing"}
+                for n, r, t in self.SUPPLIERS if q in n.lower()][:limit]
+
+    def supplier_performance(self, name):
+        for n, r, _ in self.SUPPLIERS:
+            if name.lower() in n.lower():
+                return {"vendor": n, "status": "active", "rating_out_of_5": r, "evaluations_count": 6, "avg_quality": 4.2,
+                        "avg_delivery": 3.8, "avg_cost": 4.0, "avg_overall": 4.0,
+                        "latest_ai_score": {"composite_score": 0.78, "risk_score": 0.22, "confidence": 0.7, "evaluated_at": "2026-09-30"},
+                        "scale_note": "evaluation scores are 1-5; AI composite/risk/confidence are 0-1"}
+        return None
+
+    def pending_restock_requests(self):
+        return [{"request_number": "REQ-0031", "title": "Restock dal and oil", "vendor": "FreshFarm Distributors",
+                 "estimate": 38500.0, "required_date": "2026-12-05"}]
 
     def search_products(self, term, category, limit=8):
         t = term.lower()

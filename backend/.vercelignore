@@ -1,0 +1,8 @@
+venv/
+tests/
+tools/
+sql/
+__pycache__/
+.pytest_cache/
+.env
+chat_audit.jsonl

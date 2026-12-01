@@ -9,11 +9,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .actions import REGISTRY, suggest_actions
-from .auth import Auth, authenticate_admin, authenticate_customer
+from .auth import Auth, authenticate_admin, authenticate_customer, authenticate_manager
 from .config import Settings, get_settings
 from .erp import ErpError, MockSource, Postgrest, SupabaseSource
 from .llm import make_client, run_chat
-from .tools import ADMIN_SYSTEM, ADMIN_TOOLS, CUSTOMER_SYSTEM, CUSTOMER_TOOLS, Ctx
+from .tools import ADMIN_SYSTEM, ADMIN_TOOLS, CUSTOMER_SYSTEM, CUSTOMER_TOOLS, MANAGER_SYSTEM, MANAGER_TOOLS, Ctx
 
 log = logging.getLogger("uvicorn.error")
 app = FastAPI(title="AURA Chatbots", version="1.1")
@@ -50,7 +50,7 @@ class ChatOut(BaseModel):
 
 
 class ClickIn(BaseModel):
-    kind: Literal["admin", "customer"]
+    kind: Literal["admin", "manager", "customer"]
     request_id: str = Field(max_length=16)
     action_id: str = Field(max_length=40)
 
@@ -128,6 +128,12 @@ def chat_admin(body: ChatIn, authorization: str | None = Header(None),
     return _handle("admin", body, authenticate_admin(authorization, s), s, llm, ADMIN_SYSTEM, ADMIN_TOOLS)
 
 
+@app.post("/chat/manager", response_model=ChatOut)
+def chat_manager(body: ChatIn, authorization: str | None = Header(None),
+                 s: Settings = Depends(get_settings), llm=Depends(get_llm)):
+    return _handle("manager", body, authenticate_manager(authorization, s), s, llm, MANAGER_SYSTEM, MANAGER_TOOLS)
+
+
 @app.post("/chat/customer", response_model=ChatOut)
 def chat_customer(body: ChatIn, authorization: str | None = Header(None),
                   s: Settings = Depends(get_settings), llm=Depends(get_llm)):
@@ -137,7 +143,12 @@ def chat_customer(body: ChatIn, authorization: str | None = Header(None),
 @app.post("/chat/action-click")
 def action_click(body: ClickIn, authorization: str | None = Header(None), s: Settings = Depends(get_settings)):
     """The browser reports that the user clicked a suggested action (for the audit trail). Does NOT perform the action."""
-    auth = authenticate_admin(authorization, s) if body.kind == "admin" else authenticate_customer(authorization, s)
+    if body.kind == "admin":
+        auth = authenticate_admin(authorization, s)
+    elif body.kind == "manager":
+        auth = authenticate_manager(authorization, s)
+    else:
+        auth = authenticate_customer(authorization, s)
     d = REGISTRY.get(body.action_id)
     if not d or d.audience != body.kind:
         raise HTTPException(422, "Unknown action.")

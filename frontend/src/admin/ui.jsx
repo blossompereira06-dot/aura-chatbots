@@ -110,7 +110,7 @@ export function Tabs({ list, value, onChange }) {
 }
 
 /* ---------- Table (use inside <Card flush>) ---------- */
-export function DataTable({ headers, rows, empty = 'Nothing to show.' }) {
+export function DataTable({ headers, rows, empty = 'Nothing to show.', rowClass }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm text-slate-600">
@@ -119,7 +119,7 @@ export function DataTable({ headers, rows, empty = 'Nothing to show.' }) {
         </thead>
         <tbody className="divide-y divide-slate-100">
           {rows.map((r, i) => (
-            <tr key={i} className="hover:bg-slate-50/60">
+            <tr key={i} className={`hover:bg-slate-50/60 ${rowClass?.(i) || ''}`}>
               {r.map((c, j) => <td key={j} className={`px-4 first:pl-6 last:pr-6 py-3.5 ${j === 0 ? 'font-medium text-slate-900' : 'whitespace-nowrap'}`}>{c}</td>)}
             </tr>
           ))}

@@ -37,15 +37,25 @@ def _verify(token: str, s: Settings, http: httpx.Client, want_role: bool) -> Aut
     return a
 
 
-def authenticate_admin(authorization: str | None, s: Settings, http: httpx.Client | None = None) -> Auth:
+def authenticate_roles(authorization: str | None, s: Settings, roles: set[str], what: str,
+                       http: httpx.Client | None = None) -> Auth:
+    """Server-side role gate. The role comes from the verified login, never from the browser."""
     if s.aura_demo_mode:
         return Auth("demo-admin", "admin", None)
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "Login required.")
     a = _verify(authorization[7:], s, http or httpx.Client(timeout=10), want_role=True)
-    if a.role not in s.admin_roles:
-        raise HTTPException(403, "The finance assistant is only available to the store owner/admin.")
+    if a.role not in roles:
+        raise HTTPException(403, f"The {what} is not available for your role.")
     return a
+
+
+def authenticate_admin(authorization: str | None, s: Settings, http: httpx.Client | None = None) -> Auth:
+    return authenticate_roles(authorization, s, s.admin_roles, "finance assistant", http)
+
+
+def authenticate_manager(authorization: str | None, s: Settings, http: httpx.Client | None = None) -> Auth:
+    return authenticate_roles(authorization, s, s.manager_roles, "stock & supplier assistant", http)
 
 
 def authenticate_customer(authorization: str | None, s: Settings, http: httpx.Client | None = None) -> Auth:

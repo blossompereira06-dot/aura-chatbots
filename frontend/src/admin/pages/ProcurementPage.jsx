@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Clock, IndianRupee, Truck, PackageCheck } from 'lucide-react';
 import { Card, PageHead, DataTable, Tag, Btn, Tabs, Kpi, KpiGrid, inr } from '../ui';
 
-export default function ProcurementPage({ pos, onSetPOStatus }) {
+export default function ProcurementPage({ pos, onSetPOStatus, highlight }) {
   const [tab, setTab] = useState('Purchase orders');
   const spend = pos.filter((p) => p.status !== 'Cancelled').reduce((s, p) => s + p.amount, 0);
   const pending = pos.filter((p) => p.status === 'Pending').length;
@@ -31,6 +31,7 @@ export default function ProcurementPage({ pos, onSetPOStatus }) {
       <Card flush>
         {tab === 'Purchase orders' ? (
           <DataTable
+            rowClass={(i) => (highlight && pos[i].id === highlight ? 'bg-blue-50 ring-1 ring-inset ring-blue-200' : '')}
             headers={['PO number', 'Supplier', 'Date', 'Amount', 'Status', 'Actions']}
             rows={pos.map((p) => [
               p.id, p.supplier, p.date, <b key="a" className="text-slate-900">{inr(p.amount)}</b>, <Tag key="s">{p.status}</Tag>,

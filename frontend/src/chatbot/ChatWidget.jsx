@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MessageCircle, Send, X, Trash2 } from 'lucide-react';
-import { sendChat } from './chatApi';
+import { MessageCircle, Send, X, Trash2, ArrowRight } from 'lucide-react';
+import { sendChat, logActionClick } from './chatApi';
 
 // Static class maps (Tailwind needs full class names at build time)
 const THEMES = {
   admin: { btn: 'bg-blue-600 hover:bg-blue-700', head: 'bg-slate-900', user: 'bg-blue-600 text-white', chip: 'border-blue-600 text-blue-700 hover:bg-blue-50' },
+  manager: { btn: 'bg-blue-600 hover:bg-blue-700', head: 'bg-slate-900', user: 'bg-blue-600 text-white', chip: 'border-blue-600 text-blue-700 hover:bg-blue-50' },
   customer: { btn: 'bg-blue-600 hover:bg-blue-700', head: 'bg-blue-700', user: 'bg-blue-600 text-white', chip: 'border-blue-600 text-blue-700 hover:bg-blue-50' },
 };
 
@@ -18,7 +19,13 @@ function Rich({ text }) {
   });
 }
 
-export default function ChatWidget({ kind = 'admin', title, subtitle, suggestions = [], getToken, greeting }) {
+// modes (optional): [{ id, kind, label, greeting, suggestions }]  -> shows a switch in the header (e.g. Finance | Stock & suppliers)
+export default function ChatWidget({ kind: kindProp = 'admin', title, subtitle, suggestions: sugProp = [], getToken, greeting: greetProp, onAction, modes }) {
+  const [modeId, setModeId] = useState(modes?.[0]?.id);
+  const mode = modes?.find((m) => m.id === modeId);
+  const kind = mode?.kind || kindProp;
+  const greeting = mode?.greeting || greetProp;
+  const suggestions = mode?.suggestions || sugProp;
   const t = THEMES[kind];
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState([]);
@@ -38,12 +45,25 @@ export default function ChatWidget({ kind = 'admin', title, subtitle, suggestion
     try {
       const token = getToken ? await getToken() : null;
       const out = await sendChat(kind, message, msgs, token);
-      setMsgs([...next, { role: 'assistant', content: out.reply, demo: out.demo_data }]);
+      setMsgs([...next, { role: 'assistant', content: out.reply, demo: out.demo_data, actions: out.actions || [], requestId: out.request_id }]);
     } catch (e) {
       setError(e.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function switchMode(id) {
+    if (id === modeId) return;
+    setModeId(id); setMsgs([]); setError(''); setInput('');      // a different bot starts a fresh conversation
+  }
+
+  async function handleAction(m, a) {
+    setError('');
+    const token = getToken ? await getToken() : null;
+    logActionClick(kind, m.requestId, a.id, token);           // audit only; the chatbot never performs the action
+    const opened = onAction ? onAction(a) : false;
+    if (opened === false) setError("That page isn't connected yet.");
   }
 
   if (!open) {
@@ -66,6 +86,18 @@ export default function ChatWidget({ kind = 'admin', title, subtitle, suggestion
         </div>
       </div>
 
+      {modes && modes.length > 1 && (
+        <div role="tablist" aria-label="Assistant" className="flex gap-1 p-1.5 bg-slate-100 border-b border-slate-200">
+          {modes.map((m) => (
+            <button key={m.id} role="tab" aria-selected={m.id === modeId} onClick={() => switchMode(m.id)}
+              className={`flex-1 text-xs font-medium rounded-md py-1.5 transition-colors ${
+                m.id === modeId ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
+              {m.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5 bg-slate-50 text-sm" aria-live="polite">
         {msgs.length === 0 && (
           <>
@@ -82,6 +114,16 @@ export default function ChatWidget({ kind = 'admin', title, subtitle, suggestion
             <div className={`max-w-[85%] rounded-xl px-3 py-2 ${m.role === 'user' ? t.user : 'bg-white border border-slate-200 text-slate-800'}`}>
               {m.role === 'user' ? m.content : <Rich text={m.content} />}
               {m.demo && <div className="mt-1 text-[11px] text-amber-700">Demo data</div>}
+              {m.actions?.length > 0 && (
+                <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-2">
+                  {m.actions.map((a) => (
+                    <button key={a.id} onClick={() => handleAction(m, a)}
+                      className={`inline-flex items-center gap-1 text-xs font-medium border rounded-lg px-2.5 py-1.5 bg-white ${t.chip}`}>
+                      {a.label} <ArrowRight className="w-3 h-3" />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         ))}

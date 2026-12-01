@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_anon_key: str = ""
     admin_chat_roles: str = "admin"
+    manager_chat_roles: str = "manager,admin"
     cors_origins: str = "http://localhost:5173"
     aura_demo_mode: bool = False
     rate_limit_per_minute: int = 20
@@ -20,6 +21,10 @@ class Settings(BaseSettings):
     @property
     def admin_roles(self) -> set[str]:
         return {r.strip() for r in self.admin_chat_roles.split(",") if r.strip()}
+
+    @property
+    def manager_roles(self) -> set[str]:
+        return {r.strip() for r in self.manager_chat_roles.split(",") if r.strip()}
 
     @property
     def origins(self) -> list[str]:

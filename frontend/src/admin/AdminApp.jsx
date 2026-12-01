@@ -11,15 +11,17 @@ import ReportsPage from './pages/ReportsPage';
 import SettingsPage from './pages/SettingsPage';
 import AdminFinanceChat from '../chatbot/AdminFinanceChat';
 
-const readHash = () => {
-  const h = window.location.hash.slice(1);
-  return ROUTES.some((r) => r.id === h) ? h : 'dashboard';
+// "#procurement?po=PO-2041" -> { route: 'procurement', params: { po: 'PO-2041' } }  (used by chatbot action buttons)
+const parseHash = () => {
+  const [name, query = ''] = window.location.hash.slice(1).split('?');
+  return { route: ROUTES.some((r) => r.id === name) ? name : 'dashboard', params: Object.fromEntries(new URLSearchParams(query)) };
 };
 const fmtDate = (iso) =>
   new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
 export default function AdminApp() {
-  const [route, setRoute] = useState(readHash);
+  const [loc, setLoc] = useState(parseHash);
+  const { route, params } = loc;
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try { return localStorage.getItem('aura_admin_sidebar_collapsed') === 'true'; } catch { return false; }
   });
@@ -33,7 +35,7 @@ export default function AdminApp() {
   const [invoices, setInvoices] = useState(initialInvoices);
 
   useEffect(() => {
-    const onHash = () => setRoute(readHash());
+    const onHash = () => setLoc(parseHash());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -47,7 +49,11 @@ export default function AdminApp() {
   }, [toast]);
 
   const notify = (message, type = 'success') => setToast({ message, type });
-  const navigate = (id) => { window.location.hash = id; setRoute(id); };
+  const navigate = (id, p = {}) => {
+    const q = new URLSearchParams(p).toString();
+    window.location.hash = id + (q ? `?${q}` : '');
+    setLoc({ route: id, params: p });
+  };
 
   const saveUser = (v, oldEmail) => {
     if (oldEmail) {
@@ -101,8 +107,8 @@ export default function AdminApp() {
     dashboard: <DashboardPage products={products} pos={pos} invoices={invoices} onNavigate={navigate} />,
     users: <UsersPage users={users} onToggleStatus={toggleUser} onSaveUser={saveUser} />,
     products: <ProductsPage products={products} onSaveProduct={saveProduct} onToggleProduct={toggleProduct} />,
-    procurement: <ProcurementPage pos={pos} onSetPOStatus={setPOStatus} />,
-    finance: <FinancePage expenses={expenses} invoices={invoices} procurementSpend={procurementSpend} onMarkPaid={markPaid} onAddExpense={addExpense} />,
+    procurement: <ProcurementPage pos={pos} onSetPOStatus={setPOStatus} highlight={params.po} />,
+    finance: <FinancePage initialTab={params.tab} expenses={expenses} invoices={invoices} procurementSpend={procurementSpend} onMarkPaid={markPaid} onAddExpense={addExpense} />,
     reports: <ReportsPage products={products} pos={pos} />,
     settings: <SettingsPage onSaved={() => notify('Settings saved')} />,
   };
@@ -113,10 +119,10 @@ export default function AdminApp() {
         isMobileOpen={isMobileOpen} setIsMobileOpen={setIsMobileOpen} />
       <div className={`flex-1 min-w-0 flex flex-col transition-all duration-300 ${isCollapsed ? 'md:pl-20' : 'md:pl-64'}`}>
         <TopHeader route={route} setIsMobileOpen={setIsMobileOpen} onSignOut={() => notify('Signed out (prototype session)')} />
-        <main className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto">{pages[route]}</main>
+        <main className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto"><React.Fragment key={route + JSON.stringify(params)}>{pages[route]}</React.Fragment></main>
       </div>
       <Toast toast={toast} onClose={() => setToast(null)} />
-      <AdminFinanceChat />
+      <AdminFinanceChat onNavigateTab={navigate} />
     </div>
   );
 }

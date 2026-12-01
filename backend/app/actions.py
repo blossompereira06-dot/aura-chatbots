@@ -20,7 +20,7 @@ from dataclasses import dataclass
 class ActionDef:
     id: str
     label: str
-    audience: str                    # "admin" (owner dashboard) or "customer" (B2C app)
+    audience: str                    # "admin" (owner console), "manager" (manager dashboard) or "customer" (B2C app)
     params: tuple[str, ...] = ()     # the only params this action may carry
     owner: str = ""                  # who owns the destination screen (module / person)
     when: str = ""                   # plain-English trigger, for documentation
@@ -37,6 +37,18 @@ REGISTRY: dict[str, ActionDef] = {a.id: a for a in [
               owner="Finance tab (owner dashboard)", when="a finance summary or expense breakdown was shown"),
     ActionDef("open_procurement", "Open Procurement", "admin", (),
               owner="Procurement / PO-approval (HITL) owner - TO BE CONFIRMED", when="procurement spend was shown"),
+    # ---- manager dashboard (stock, restock, suppliers). The admin role may use these too ----
+    ActionDef("review_low_stock", "Review low stock", "manager", (),
+              owner="Inventory screen owner - TO BE CONFIRMED", when="get_low_stock found items"),
+    ActionDef("start_restock_request", "Start a restock request", "manager", ("product",),
+              owner="Restock / procurement-request screen owner - TO BE CONFIRMED",
+              when="get_low_stock found items (product id only if exactly one)"),
+    ActionDef("review_restock_requests", "Review restock requests", "manager", ("request_number",),
+              owner="Restock / procurement-request approval (HITL) owner - TO BE CONFIRMED",
+              when="get_pending_restock_requests returned requests (id only if exactly one)"),
+    ActionDef("search_suppliers", "Search for new suppliers", "manager", ("product",),
+              owner="Supplier Discovery module owner - TO BE CONFIRMED",
+              when="one low-stock item, or a supplier-name search found nothing"),
     # ---- customer / B2C app ----
     ActionDef("track_order", "Track my order", "customer", ("order_number",),
               owner="B2C order-tracking screen owner - TO BE CONFIRMED", when="an order was found for the logged-in customer"),
@@ -81,6 +93,21 @@ def suggest_actions(kind: str, results: list[dict], limit: int = 3) -> list[dict
                 out.append(_make("open_finance"))
             elif tool == "get_procurement_spend":
                 out.append(_make("open_procurement"))
+        elif kind == "manager":
+            if tool == "get_low_stock" and (res.get("count") or 0) > 0:
+                items = res.get("items") or []
+                one = items[0].get("product") if len(items) == 1 else None
+                out.append(_make("review_low_stock"))
+                out.append(_make("start_restock_request", {"product": one} if one else None))
+                if one:
+                    out.append(_make("search_suppliers", {"product": one}))
+            elif tool == "get_pending_restock_requests" and res.get("requests"):
+                reqs = res["requests"]
+                out.append(_make("review_restock_requests", {"request_number": reqs[0].get("request_number")} if len(reqs) == 1 else None))
+            elif tool == "get_suppliers" and res.get("count") == 0 and res.get("query"):
+                out.append(_make("search_suppliers", {"product": res["query"]}))
+            elif tool == "get_open_purchase_orders" and res.get("purchase_orders"):
+                out.append(_make("review_restock_requests"))
         elif kind == "customer":
             if tool == "get_order_status" and res.get("order"):
                 out.append(_make("track_order", {"order_number": res["order"].get("order_number")}))

@@ -1,93 +1,57 @@
-# AURA Chatbots: Beginner Setup Guide
+# Setup guide (Windows, step by step)
 
-You will run TWO things at the same time, in TWO terminal windows:
-1. **Backend** (Python/FastAPI): the chatbot brain, at http://localhost:8000
-2. **Frontend** (React/Vite): the admin dashboard with the chat button, at http://localhost:5173
+You need: Python 3.10+, Node.js 18+, Git, VS Code. Check with `python --version` (or `py --version`), `node --version`, `git --version`.
+Gemini key: aistudio.google.com -> Get API key. Keep it private.
 
-## 0. Install these once
-| Tool | Check it works | Get it |
-|---|---|---|
-| Python 3.10 or newer | `python --version` | python.org (tick "Add Python to PATH" on Windows) |
-| Node.js 18 or newer | `node --version` | nodejs.org (LTS) |
-| Git | `git --version` | git-scm.com |
-| VS Code (editor) | | code.visualstudio.com |
+## 1. Update your GitHub repo folder from a new zip
+Your repo folder is the one that has `backend`, `README.md` and a hidden `.git` folder (e.g. `...\aura-chatbots\aura-chatbots`).
+1. Extract the new zip into a NEW folder (e.g. `C:\Users\belin\Downloads\aura-new2`). Open it until you see `backend`, `frontend`, `database`.
+2. In your repo folder, **delete** the old `frontend-src` folder (and `repo-patch` / `frontend` if they exist from older zips).
+3. Select **everything inside** the extracted `aura-chatbots` folder, copy it, and paste it into your repo folder. Click **Replace the files in the destination**.
+   Pasting merges folders, so your `backend\.env` and `backend\venv` are not touched.
+4. Check what Git sees (see step 6) before you commit.
 
-One-time Git identity: `git config --global user.name "Your Name"` and `git config --global user.email "you@example.com"`
-Get a free Gemini key: https://aistudio.google.com → "Get API key". Never share it or commit it.
-
-## 1. Unzip the files
-Unzip `aura-chatbots.zip` and `aura-admin-react.zip` somewhere easy (e.g. `Documents/aura/`).
-
-## 2. Backend (terminal #1)
+## 2. Backend (terminal 1)
 ```
-cd aura-chatbots/backend
-python -m venv venv
-venv\Scripts\activate            # Windows (cmd).  PowerShell: venv\Scripts\Activate.ps1   Mac/Linux: source venv/bin/activate
+cd <repo folder>\backend
+py -m venv venv                  (only the first time; later skip this line)
+venv\Scripts\activate            (the prompt must start with (venv))
 pip install -r requirements.txt
-copy .env.example .env           # Mac/Linux: cp .env.example .env
-```
-Open `.env` in VS Code, paste your key after `GEMINI_API_KEY=`, and set `CORS_ORIGINS=http://localhost:5173`. Keep `AURA_DEMO_MODE=true` for now.
-```
-pytest -q                        # should say: 15 passed
+copy .env.example .env           (only if you do not have a .env yet; then edit it)
+python -m pytest -q              (35 passed)
 uvicorn app.main:app --reload --port 8000
 ```
-Check: open http://localhost:8000/health (should show `"ok": true`). Try the bot without any frontend at http://localhost:8000/docs → POST /chat/admin → "Try it out" → `{"message":"what is my profit this month?"}`.
-Leave this terminal running.
+In `.env`: `GEMINI_API_KEY=...`, `GEMINI_MODEL=gemini-3.5-flash-lite,gemini-3.8-flash` (first = tried first, second = backup),
+`CORS_ORIGINS=http://localhost:5173`, `AURA_DEMO_MODE=true`.
+Check: http://localhost:8000/health
 
-## 3. Frontend (terminal #2)
+## 3. Frontend (terminal 2, use the + button)
 ```
-git clone https://github.com/RheaRods/aura-erp.git
-cd aura-erp
-git checkout -b feature/admin-dashboard-chatbots
+cd <repo folder>\frontend
 npm install
-```
-Copy files in THIS order (say "replace" if asked):
-1. From `aura-admin-react.zip`: the folder `src/admin/`, plus `src/main.jsx` and `tailwind.config.js` → into the repo (same paths).
-2. From `aura-chatbots/repo-patch/`: `src/chatbot/` (new folder) and `src/admin/AdminApp.jsx` (replaces the one from step 1).
-
-Create a file named `.env` in the repo root containing one line: `VITE_AURA_API_URL=http://localhost:8000`
-```
+copy .env.example .env
 npm run dev
 ```
-Vite prints a URL like http://localhost:5173/aura-erp/. Open it and add `?admin` at the end:
-**http://localhost:5173/aura-erp/?admin**
-Click the green **Finance Assistant** button (bottom right) and tap a suggestion.
+Open http://localhost:5173/ and click the blue **AURA Assistant** button (bottom right).
 
-## 4. If something breaks
-| You see | Fix |
-|---|---|
-| `ModuleNotFoundError` | The venv isn't active. Run the activate line again. |
-| PowerShell says scripts are disabled | Use `cmd` instead, or run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
-| Chat says "Failed to fetch" | Backend not running, or `CORS_ORIGINS` in backend `.env` doesn't include your frontend URL. Restart uvicorn after editing `.env`. |
-| "Gemini API key is not configured" | Key missing in backend `.env` (restart uvicorn). |
-| "assistant is temporarily unavailable" | Look at terminal #1 for the real error. Often a wrong `GEMINI_MODEL` (check AI Studio for the current Flash model name) or free-quota limit (wait a minute). |
-| Port already in use | Close the old terminal, or use `--port 8001` and update `VITE_AURA_API_URL`. |
-| Blank page | Open the browser console (F12) and read the red error. |
+## 4. Your own database (optional now)
+Follow `database\README_DATABASE.md`.
 
-## 5. Which file do I edit to...
-| Change | File |
-|---|---|
-| Add/change what the bot can look up, or its personality/rules | `backend/app/tools.py` |
-| Table/column names when Rhea's real tables exist | `backend/app/erp.py` → `SCHEMA` |
-| Store hours/returns text the customer bot uses | `backend/app/tools.py` → `STORE_INFO` |
-| Chat colours/look | `src/chatbot/ChatWidget.jsx` |
-| Suggested-question chips | `AdminFinanceChat.jsx` / `CustomerChat.jsx` |
-| Gemini model | backend `.env` → `GEMINI_MODEL` |
+## 5. Publish
+Follow `DEPLOY_GUIDE.md`.
 
-## 6. Pushing to GitHub (use a branch + pull request, never straight to main)
+## 6. Push to GitHub
+In a terminal in the repo folder:
 ```
-git status                       # make sure .env is NOT listed. Only src/..., main.jsx, tailwind.config.js
-git add src tailwind.config.js
-git commit -m "Add admin dashboard (React) and chatbot widgets"
-git push -u origin feature/admin-dashboard-chatbots
+git add .
+git status
 ```
-Then open GitHub → "Compare & pull request" → ask Rhea to review.
-The backend (`aura-chatbots/backend`) goes into the team's AURA Python service folder/repo (ask the team where). Never commit `.env`, `venv/`, or `chat_audit.jsonl`.
+Read the list. It must NOT contain `.env`, `venv`, `node_modules`, `chat_audit.jsonl`. If it does, stop and ask for help. Otherwise:
+```
+git commit -m "Standalone frontend, database scripts, manager bot, deploy guide"
+git push
+```
 
-## 7. Later: real data instead of demo
-1. Rhea reviews `backend/sql/009_chatbot_contract_PROPOSAL.sql` and creates the tables.
-2. In backend `.env`: set `AURA_DEMO_MODE=false`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (anon key only).
-3. The frontend passes the logged-in user's token via `getToken` (see comments in `AdminFinanceChat.jsx`).
-
-## 8. How to explain it (for mentors)
-"The chatbot never reads the database itself. Gemini can only call a few read-only tools. Our Python code fetches the data from the ERP API and does the calculations, and Gemini only turns the result into a sentence. It can't change anything, customers can only see their own orders, and every question is logged."
+## Every time you open a new terminal
+Backend: `cd ...\backend`, `venv\Scripts\activate`, `uvicorn app.main:app --reload --port 8000`.
+Frontend: `cd ...\frontend`, `npm run dev`. Keep both open while you use it.

@@ -270,3 +270,143 @@ def test_http_returns_actions_and_click_is_logged(client):
     assert c.status_code == 200
     assert client.post("/chat/action-click", json={"kind": "admin", "request_id": "x", "action_id": "track_order"}).status_code == 422
     assert client.post("/chat/action-click", json={"kind": "customer", "request_id": "x", "action_id": "nope"}).status_code == 422
+
+
+# ---------- manager bot (stock, restock, suppliers) ----------
+from app.tools import MANAGER_TOOLS, ADMIN_TOOLS as _ADMIN, MANAGER_SYSTEM
+from app.auth import authenticate_roles, Auth
+from fastapi import HTTPException
+
+
+def test_manager_tools_are_read_only_and_have_no_finance():
+    names = [t.name for t in MANAGER_TOOLS]
+    assert "get_low_stock" in names and "get_supplier_performance" in names
+    finance = {"get_finance_summary", "get_expense_breakdown", "get_receivables", "get_procurement_spend"}
+    assert not finance & set(names)                     # managers can never reach finance tools
+    assert not [n for n in names if any(v in n for v in ("create", "update", "delete", "approve", "pay", "place", "cancel", "send"))]
+    assert "Do not discuss profit" in MANAGER_SYSTEM
+
+
+def test_manager_low_stock_and_stock_level_demo():
+    reply, used, _ = ask(MANAGER_TOOLS, [("get_low_stock", {})])
+    res = json.loads(reply[len("ANSWER:"):])[0]["result"]
+    assert res["count"] == 4 and res["items"][0]["product"] == "Masala Chai 500g" and "reorder level" in res["basis"]
+    reply, _, _ = ask(MANAGER_TOOLS, [("get_stock_level", {"product": "rice"})])
+    assert "Basmati" in reply
+    reply, _, _ = ask(MANAGER_TOOLS, [("get_stock_level", {"product": "x"})])
+    assert "too short" in reply
+
+
+def test_manager_supplier_tools_demo():
+    reply, _, _ = ask(MANAGER_TOOLS, [("get_supplier_performance", {"name": "freshfarm"})])
+    assert "FreshFarm" in reply and "avg_delivery" in reply
+    reply, _, _ = ask(MANAGER_TOOLS, [("get_supplier_performance", {"name": "nobody"})])
+    assert '"found": false' in reply
+    reply, _, _ = ask(MANAGER_TOOLS, [("get_suppliers", {"query": "zzz"})])
+    assert '"count": 0' in reply
+
+
+def test_low_stock_falls_back_to_threshold_when_no_reorder_column():
+    calls = []
+    def h(req):
+        calls.append(str(req.url))
+        if "reorder_level" in str(req.url):
+            return httpx.Response(400, json={"code": "42703", "message": "column does not exist"})
+        return httpx.Response(200, json=[{"sku": "A", "product_name": "Dal", "quantity_on_hand": "4"}])
+    out = SupabaseSource(pg_with(h)).low_stock(10)
+    assert "threshold" in out["basis"] and out["items"][0]["product"] == "Dal"
+    assert any("quantity_on_hand=lte.10" in c for c in calls)
+
+
+def test_low_stock_uses_reorder_level_when_available():
+    rows = [{"sku": "A", "product_name": "Dal", "quantity_on_hand": "4", "reorder_level": "10"},
+            {"sku": "B", "product_name": "Rice", "quantity_on_hand": "50", "reorder_level": "10"},
+            {"sku": "C", "product_name": "Tea", "quantity_on_hand": "1", "reorder_level": None}]
+    out = SupabaseSource(pg_with(lambda r: httpx.Response(200, json=rows))).low_stock(10)
+    assert [i["sku"] for i in out["items"]] == ["A"] and "reorder level" in out["basis"]
+
+
+def test_supplier_performance_averages_from_evaluations():
+    def h(req):
+        u = str(req.url)
+        if "/vendors" in u: return httpx.Response(200, json=[{"id": "v1", "name": "FreshFarm", "status": "active", "rating": 4.5}])
+        if "vendor_evaluations" in u: return httpx.Response(200, json=[
+            {"quality_score": 4, "delivery_score": 2, "cost_score": 3, "overall_rating": "3.00"},
+            {"quality_score": 5, "delivery_score": 4, "cost_score": 3, "overall_rating": "4.00"}])
+        return httpx.Response(200, json=[{"composite_score": "0.8", "risk_score": "0.2", "confidence": "0.7", "evaluated_at": "2026-09-30"}])
+    out = SupabaseSource(pg_with(h)).supplier_performance("fresh")
+    assert out["avg_delivery"] == 3.0 and out["avg_overall"] == 3.5 and out["evaluations_count"] == 2
+    assert out["latest_ai_score"]["composite_score"] == "0.8"
+
+
+def test_manager_actions():
+    low = R("get_low_stock", {"count": 2, "items": [{"product": "Toor Dal 1kg"}, {"product": "Gel Pens"}]})
+    ids = [a["id"] for a in suggest_actions("manager", [low])]
+    assert ids == ["review_low_stock", "start_restock_request"]
+    one = R("get_low_stock", {"count": 1, "items": [{"product": "Toor Dal 1kg"}]})
+    out = suggest_actions("manager", [one])
+    assert [a["id"] for a in out] == ["review_low_stock", "start_restock_request", "search_suppliers"]
+    assert out[2]["params"] == {"product": "Toor Dal 1kg"}
+    none = R("get_suppliers", {"count": 0, "query": "chocolate"})
+    assert suggest_actions("manager", [none])[0] == {"id": "search_suppliers", "label": "Search for new suppliers", "params": {"product": "chocolate"}}
+    assert suggest_actions("manager", [R("get_low_stock", {"count": 0, "items": []})]) == []
+    assert suggest_actions("admin", [low]) == [] and suggest_actions("customer", [low]) == []
+
+
+def test_role_gate_manager_vs_admin_endpoints(monkeypatch):
+    s = Settings(aura_demo_mode=False, supabase_url="https://x.supabase.co", supabase_anon_key="a")
+    from app import auth
+    for role, mgr_ok, adm_ok in [("buyer", False, False), ("manager", True, False), ("admin", True, True)]:
+        monkeypatch.setattr(auth, "_verify", lambda *a, _r=role, **k: Auth("u", _r, "t"))
+        def ok(roles):
+            try: authenticate_roles("Bearer t", s, roles, "x"); return True
+            except HTTPException as e: assert e.status_code == 403; return False
+        assert ok(s.manager_roles) == mgr_ok and ok(s.admin_roles) == adm_ok
+    with pytest.raises(HTTPException) as e:
+        authenticate_roles(None, s, s.manager_roles, "x")
+    assert e.value.status_code == 401
+
+
+def test_http_manager_endpoint_and_click(client):
+    main.app.dependency_overrides[main.get_llm] = lambda: FakeLLM([("get_low_stock", {})])
+    r = client.post("/chat/manager", json={"message": "what is low?"})
+    assert r.status_code == 200 and r.json()["tools_used"] == ["get_low_stock"]
+    assert [a["id"] for a in r.json()["actions"]] == ["review_low_stock", "start_restock_request"]
+    c = client.post("/chat/action-click", json={"kind": "manager", "request_id": r.json()["request_id"], "action_id": "review_low_stock"})
+    assert c.status_code == 200
+    assert client.post("/chat/action-click", json={"kind": "admin", "request_id": "x", "action_id": "review_low_stock"}).status_code == 422
+
+
+def test_wrong_erp_url_is_an_error_not_missing_data():
+    src = SupabaseSource(pg_with(lambda r: httpx.Response(404, text="404 page not found")))
+    with pytest.raises(ErpError):
+        src.receivables()                      # a plain 404 (bad SUPABASE_URL) must NOT look like "table missing"
+    src = SupabaseSource(pg_with(lambda r: httpx.Response(404, json={"code": "PGRST205", "message": "Could not find the table"})))
+    with pytest.raises(Unavailable):
+        src.receivables()                      # a real "table missing" answer still means "not connected yet"
+
+
+# ---------- one consistent profit definition (database function) ----------
+def test_finance_summary_uses_database_function_when_available():
+    seen = {}
+    def h(req):
+        seen["url"] = str(req.url); seen["body"] = json.loads(req.content)
+        return httpx.Response(200, json=[{"revenue": 500000, "cogs": 395000, "gross_profit": 105000, "expenses": 72000,
+                                          "net_profit": 33000, "orders": 600, "procurement_spend": 280000}])
+    res = ask(ADMIN_TOOLS, [("get_finance_summary", {"period": "last_30_days"})], source=SupabaseSource(pg_with(h)))[0]
+    out = json.loads(res[len("ANSWER:"):])[0]["result"]
+    assert out["estimated_net_profit"] == 33000 and out["cost_of_goods_sold"] == 395000 and out["demo_data"] is False
+    assert "/rpc/finance_summary" in seen["url"] and set(seen["body"]) == {"p_from", "p_to"}
+    assert "not subtracted again" in out["net_profit_formula"]
+
+
+def test_finance_summary_falls_back_when_function_missing():
+    def h(req):
+        u = str(req.url)
+        if "/rpc/finance_summary" in u: return httpx.Response(404, json={"code": "PGRST202", "message": "Could not find the function"})
+        if "sales_orders" in u: return httpx.Response(200, json=[{"total_amount": "1000"}])
+        if "expenses" in u: return httpx.Response(200, json=[{"category": "Fixed", "amount": "200"}])
+        return httpx.Response(200, json=[{"po_number": "P", "total_amount": "100", "vendors": {"name": "V"}}])
+    res = ask(ADMIN_TOOLS, [("get_finance_summary", {"period": "this_month"})], source=SupabaseSource(pg_with(h)))[0]
+    out = json.loads(res[len("ANSWER:"):])[0]["result"]
+    assert out["estimated_net_profit"] == 1000 - 200 - 100 and "procurement spend" in out["net_profit_formula"]

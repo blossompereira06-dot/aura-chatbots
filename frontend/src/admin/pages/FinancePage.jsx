@@ -10,8 +10,8 @@ const EXPENSE_FIELDS = [
   { name: 'date', label: 'Date', type: 'date' },
 ];
 
-export default function FinancePage({ expenses, invoices, procurementSpend, onMarkPaid, onAddExpense }) {
-  const [tab, setTab] = useState('Overview');
+export default function FinancePage({ initialTab, expenses, invoices, procurementSpend, onMarkPaid, onAddExpense }) {
+  const [tab, setTab] = useState(['Overview', 'Expenses', 'Invoices'].includes(initialTab) ? initialTab : 'Overview');
   const [modal, setModal] = useState(false);
 
   const totalExp = expenses.reduce((s, e) => s + e.amount, 0);

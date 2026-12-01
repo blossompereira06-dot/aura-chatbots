@@ -1,0 +1,11 @@
+# secrets and local files: never commit these
+.env
+*.env.local
+backend/venv/
+venv/
+__pycache__/
+.pytest_cache/
+chat_audit.jsonl
+node_modules/
+dist/
+.vercel/
