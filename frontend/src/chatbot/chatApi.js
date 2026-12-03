@@ -12,7 +12,9 @@ export async function sendChat(kind, message, history, token) {
   if (!res.ok) {
     let detail = 'Something went wrong. Please try again.';
     try { detail = (await res.json()).detail || detail; } catch { /* keep default */ }
-    throw new Error(typeof detail === 'string' ? detail : 'Please check your message and try again.');
+    const err = new Error(typeof detail === 'string' ? detail : 'Please check your message and try again.');
+    err.status = res.status;          // 401 = not logged in / session expired, 403 = role not allowed
+    throw err;
   }
   return res.json(); // { reply, tools_used, demo_data, request_id, actions: [{ id, label, params }] }
 }

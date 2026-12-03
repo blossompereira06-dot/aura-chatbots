@@ -20,7 +20,17 @@ const GROUPS = [
 ];
 export const ROUTES = GROUPS.flatMap((g) => g.items);
 
-export function Sidebar({ route, onNavigate, isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen }) {
+// Which console tabs each role may open. This is UX only: the SERVER and the DATABASE (RLS) enforce the real rules.
+// A role not listed here (for example 'buyer') gets no access. Confirm what managers may see with the team.
+export const ROLE_ROUTES = {
+  admin: ROUTES.map((r) => r.id),
+  manager: ['products', 'procurement'],
+  // 'staff' (the team's users.role) and anything else: no access
+};
+export const routesFor = (role) => ROLE_ROUTES[role] || [];
+export const ROLE_LABEL = { admin: 'Owner / Admin', manager: 'Manager' };
+
+export function Sidebar({ route, onNavigate, isCollapsed, setIsCollapsed, isMobileOpen, setIsMobileOpen, allowed = ROUTES.map((r) => r.id) }) {
   return (
     <>
       {isMobileOpen && <div className="md:hidden fixed inset-0 z-30 bg-slate-900/50" onClick={() => setIsMobileOpen(false)} />}
@@ -43,7 +53,7 @@ export function Sidebar({ route, onNavigate, isCollapsed, setIsCollapsed, isMobi
         </div>
 
         <div className="flex-1 overflow-y-auto py-4 px-3 space-y-6">
-          {GROUPS.map((g) => (
+          {GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => allowed.includes(i.id)) })).filter((g) => g.items.length).map((g) => (
             <div key={g.label}>
               {!isCollapsed && <p className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">{g.label}</p>}
               <nav className="space-y-1">
@@ -72,7 +82,7 @@ export function Sidebar({ route, onNavigate, isCollapsed, setIsCollapsed, isMobi
   );
 }
 
-export function TopHeader({ route, setIsMobileOpen, onSignOut }) {
+export function TopHeader({ route, setIsMobileOpen, onSignOut, user = { name: 'Rohan Mehta', email: 'owner@aurastore.in', role: 'admin' } }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -81,6 +91,7 @@ export function TopHeader({ route, setIsMobileOpen, onSignOut }) {
     return () => document.removeEventListener('mousedown', h);
   }, []);
   const title = ROUTES.find((r) => r.id === route)?.title || 'Dashboard';
+  const initials = (user.name || '?').split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase();
 
   return (
     <header className="sticky top-0 z-30 bg-white border-b border-slate-200 h-16 px-4 md:px-8 flex items-center justify-between shadow-xs">
@@ -104,18 +115,18 @@ export function TopHeader({ route, setIsMobileOpen, onSignOut }) {
 
         <div className="relative" ref={ref}>
           <button onClick={() => setOpen(!open)} className="flex items-center gap-3 focus:outline-none" aria-haspopup="menu" aria-expanded={open}>
-            <div className="w-9 h-9 rounded-full bg-blue-600 text-white font-semibold text-sm flex items-center justify-center shadow-xs">RM</div>
+            <div className="w-9 h-9 rounded-full bg-blue-600 text-white font-semibold text-sm flex items-center justify-center shadow-xs">{initials}</div>
             <div className="hidden md:block text-left">
-              <span className="text-sm font-medium text-slate-900 block leading-tight">Rohan Mehta</span>
-              <span className="text-xs text-slate-500 block">Owner / Admin</span>
+              <span className="text-sm font-medium text-slate-900 block leading-tight">{user.name}</span>
+              <span className="text-xs text-slate-500 block">{ROLE_LABEL[user.role] || user.role}</span>
             </div>
             <ChevronDown className="w-4 h-4 text-slate-400 hidden md:block" />
           </button>
           {open && (
             <div role="menu" className="absolute right-0 mt-2 w-56 bg-white rounded-xl shadow-xl border border-slate-200 py-1 z-50">
               <div className="px-4 py-3 border-b border-slate-100">
-                <p className="text-sm font-medium text-slate-900">Rohan Mehta</p>
-                <p className="text-xs text-slate-500">owner@aurastore.in</p>
+                <p className="text-sm font-medium text-slate-900">{user.name}</p>
+                <p className="text-xs text-slate-500">{user.email}</p>
               </div>
               <button className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"><User className="w-4 h-4 text-slate-400" /> Profile</button>
               <div className="border-t border-slate-100 my-1" />

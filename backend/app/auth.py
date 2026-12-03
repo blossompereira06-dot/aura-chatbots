@@ -17,10 +17,26 @@ class Auth:
 _cache: dict[str, tuple[float, Auth]] = {}   # token -> (expiry, Auth); 60s
 
 
+def _verify_laravel(token: str, s: Settings, http: httpx.Client) -> Auth:
+    """Ask the Laravel API who this token belongs to: GET /api/me -> {"id": ..., "role": "admin"} (optionally wrapped in "data")."""
+    from .erp import LARAVEL_PATHS, unwrap
+    r = http.get(f"{s.laravel_api_url.rstrip('/')}{LARAVEL_PATHS['me']}",
+                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    if r.status_code != 200:
+        raise HTTPException(401, "Invalid or expired login. Please sign in again.")
+    me = unwrap(r.json())
+    role = me.get("role") or ((me.get("roles") or [None])[0])
+    return Auth(str(me["id"]), role, token)
+
+
 def _verify(token: str, s: Settings, http: httpx.Client, want_role: bool) -> Auth:
     hit = _cache.get(token)
     if hit and hit[0] > time.time():
         return hit[1]
+    if s.erp_provider == "laravel":
+        a = _verify_laravel(token, s, http)
+        _cache[token] = (time.time() + 60, a)
+        return a
     h = {"apikey": s.supabase_anon_key, "Authorization": f"Bearer {token}"}
     r = http.get(f"{s.supabase_url.rstrip('/')}/auth/v1/user", headers=h)
     if r.status_code != 200:

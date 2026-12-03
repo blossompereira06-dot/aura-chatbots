@@ -20,7 +20,7 @@ function Rich({ text }) {
 }
 
 // modes (optional): [{ id, kind, label, greeting, suggestions }]  -> shows a switch in the header (e.g. Finance | Stock & suppliers)
-export default function ChatWidget({ kind: kindProp = 'admin', title, subtitle, suggestions: sugProp = [], getToken, greeting: greetProp, onAction, modes }) {
+export default function ChatWidget({ kind: kindProp = 'admin', title, subtitle, suggestions: sugProp = [], getToken, greeting: greetProp, onAction, modes, onSessionExpired }) {
   const [modeId, setModeId] = useState(modes?.[0]?.id);
   const mode = modes?.find((m) => m.id === modeId);
   const kind = mode?.kind || kindProp;
@@ -48,6 +48,7 @@ export default function ChatWidget({ kind: kindProp = 'admin', title, subtitle, 
       setMsgs([...next, { role: 'assistant', content: out.reply, demo: out.demo_data, actions: out.actions || [], requestId: out.request_id }]);
     } catch (e) {
       setError(e.message);
+      if (e.status === 401) onSessionExpired?.();      // let the host app send the user back to the login screen
     } finally {
       setBusy(false);
     }

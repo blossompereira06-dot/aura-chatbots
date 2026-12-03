@@ -131,15 +131,16 @@ GRANT SELECT ON v_daily_sales, v_top_products TO authenticated;
 --   gross_profit = revenue - cost of goods sold (qty x unit_cost at time of sale)
 --   net_profit   = gross_profit - operating expenses
 -- Supplier purchases are NOT subtracted again: their cost is already in COGS (otherwise it is counted twice).
-CREATE OR REPLACE FUNCTION public.finance_summary(p_from date, p_to date)
+--
+-- Two functions:
+--   finance_summary_core(from, to)  the calculation, NO permission check. App users (anon/authenticated) cannot call it.
+--                                   The ERP's own backend (e.g. Laravel, connecting as the database owner) calls it AFTER it has
+--                                   checked the user's role itself.
+--   finance_summary(from, to)       what the Supabase login path calls: admins only (role read from the logged-in user).
+CREATE OR REPLACE FUNCTION public.finance_summary_core(p_from date, p_to date)
 RETURNS TABLE (revenue numeric, cogs numeric, gross_profit numeric, expenses numeric, net_profit numeric,
                orders bigint, procurement_spend numeric)
-LANGUAGE plpgsql STABLE AS $$
-BEGIN
-  IF public.current_user_role() IS DISTINCT FROM 'admin' THEN
-    RAISE EXCEPTION 'finance_summary is for admins only' USING ERRCODE = '42501';
-  END IF;
-  RETURN QUERY
+LANGUAGE sql STABLE AS $$
   WITH s AS (
     SELECT coalesce(sum(i.line_total), 0) AS rev, coalesce(sum(i.quantity * i.unit_cost), 0) AS cost,
            count(DISTINCT o.id) AS n
@@ -149,5 +150,18 @@ BEGIN
   p AS (SELECT coalesce(sum(total_amount), 0) AS spend FROM purchase_orders
         WHERE status IN ('sent', 'partially_received', 'received', 'closed') AND order_date BETWEEN p_from AND p_to)
   SELECT s.rev, s.cost, s.rev - s.cost, e.exp, s.rev - s.cost - e.exp, s.n, p.spend FROM s, e, p;
+$$;
+REVOKE ALL ON FUNCTION public.finance_summary_core(date, date) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.finance_summary(p_from date, p_to date)
+RETURNS TABLE (revenue numeric, cogs numeric, gross_profit numeric, expenses numeric, net_profit numeric,
+               orders bigint, procurement_spend numeric)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF public.current_user_role() IS DISTINCT FROM 'admin' THEN
+    RAISE EXCEPTION 'finance_summary is for admins only' USING ERRCODE = '42501';
+  END IF;
+  RETURN QUERY SELECT * FROM public.finance_summary_core(p_from, p_to);
 END $$;
+REVOKE ALL ON FUNCTION public.finance_summary(date, date) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.finance_summary(date, date) TO authenticated;

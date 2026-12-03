@@ -20,13 +20,17 @@ const MODES = [
   },
 ];
 
-export default function AdminFinanceChat({ getToken, onNavigateTab }) {
+// role: 'admin' gets both assistants; 'manager' only gets Stock & suppliers (the finance bot would answer 403 anyway).
+// UX only: the backend checks the real role from the login token.
+export default function AdminFinanceChat({ getToken, onNavigateTab, role = 'admin', onSessionExpired }) {
+  const modes = role === 'admin' ? MODES : MODES.filter((m) => m.kind === 'manager');
   return (
     <ChatWidget
       kind="admin"
       title="AURA Assistant"
       subtitle="Answers from your store data"
-      modes={MODES}
+      modes={modes}
+      onSessionExpired={onSessionExpired}
       getToken={getToken}
       onAction={(a) => openAction(a, { navigateTab: onNavigateTab })}
     />

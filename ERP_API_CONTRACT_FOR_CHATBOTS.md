@@ -1,9 +1,17 @@
+> **STATUS: DRAFT / ON HOLD.** Written before the real database was reviewed. The real schema differs (see `DATA_MAP.md`). Do not start implementing this yet; a corrected version follows the data check.
+
 # ERP API Contract Needed by the AURA Chatbots
 
 **Audience:** the teammate building the Laravel backend (and their AI assistant).
 **Purpose:** the AURA chatbots (Python/FastAPI) only READ ERP data, over REST. If the Laravel API provides the endpoints below,
 the chatbots can switch to it by changing one file (`backend/app/erp.py`). If you already have endpoints, send the URLs and example
 JSON instead, and the chatbot side will adapt to yours.
+
+## Conventions (so the bots can tell "not built yet" from "not found")
+- A route that does not exist -> HTTP 404 with Laravel's own message (`The route api/... could not be found.`): the bots say "not connected yet".
+- A record that does not exist or is not the caller's -> 404 with a different message (e.g. `No query results for model ...`).
+- 401 = missing/invalid token; 403 = valid token, wrong role. Responses may be plain JSON or `{"data": ...}` wrapped.
+- Query parameters used: `from`, `to`, `q`, `category`, `limit`, `status`, `max_quantity`, `name`.
 
 ## Ground rules
 - **Read-only (GET).** The chatbots never write to the ERP.
@@ -15,6 +23,10 @@ JSON instead, and the chatbot side will adapt to yours.
 - **Dev ports:** `php artisan serve` also uses port 8000. The chatbot backend is therefore run on **8001** when Laravel is on 8000.
 
 ## Endpoints
+
+### Login (Laravel Sanctum personal access tokens: Bearer tokens, not cookies)
+`POST /api/login` body `{ "email": "...", "password": "..." }` -> `{ "token": "<plain text token>", "user": { "id": 1, "name": "...", "email": "...", "role": "admin" } }`
+Wrong credentials -> **422** `{ "message": "The provided credentials are incorrect." }`. `POST /api/logout` (with the token) revokes it.
 
 ### Identity
 `GET /api/me` → `{ "id": "42", "role": "admin" }`  (roles: admin, manager, buyer, customer)
@@ -50,7 +62,7 @@ Spend on purchase orders with status sent / partially_received / received / clos
   "net_profit": 29629.00, "orders": 606, "procurement_spend": 327960.00 }
 ```
 Definition used everywhere (dashboard AND chatbot): `net_profit = revenue - cogs - expenses`, where `cogs = sum(quantity x unit_cost at time of sale)`.
-Supplier purchases are NOT subtracted again (their cost is already in COGS). The Supabase version is the SQL function `finance_summary(p_from, p_to)`.
+Supplier purchases are NOT subtracted again (their cost is already in COGS). The Supabase version is the SQL function `finance_summary(p_from, p_to)` (admins only). Laravel (database owner) should call `finance_summary_core(p_from, p_to)` after its own role check.
 
 ### Purchase orders (admin / manager)
 `GET /api/purchase-orders?status=open&limit=15`  (open = draft, sent, partially_received)

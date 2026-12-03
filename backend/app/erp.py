@@ -301,3 +301,118 @@ class MockSource:
     def my_orders(self, customer_id, limit=5): return list(self.ORDERS.values())[:limit]
 
     def order_by_number(self, customer_id, order_number): return self.ORDERS.get(order_number.upper())
+
+
+# =====================================================================================================
+#  LARAVEL MODE (ERP_PROVIDER=laravel): same bots, data comes from the team's Laravel REST API.
+#  The paths below follow ERP_API_CONTRACT_FOR_CHATBOTS.md. If the Laravel team uses other URLs or field
+#  names, change them HERE (and only here). Responses may be wrapped as {"data": ...} (Laravel API Resources).
+# =====================================================================================================
+LARAVEL_PATHS = {
+    "me": "/api/me",
+    "finance_summary": "/api/finance/summary",
+    "procurement": "/api/finance/procurement",
+    "revenue": "/api/finance/revenue",
+    "expenses": "/api/finance/expenses",
+    "receivables": "/api/finance/receivables",
+    "purchase_orders": "/api/purchase-orders",
+    "inventory_search": "/api/inventory/search",
+    "low_stock": "/api/inventory/low-stock",
+    "suppliers": "/api/suppliers",
+    "supplier_performance": "/api/suppliers/performance",
+    "restock_requests": "/api/restock-requests",
+    "catalog_search": "/api/catalog/search",
+    "my_orders": "/api/me/orders",
+    "my_order": "/api/me/orders/{order_number}",
+}
+
+
+def unwrap(body: Any) -> Any:
+    """Laravel API Resources wrap payloads as {"data": ...} (plus optional links/meta). Accept both shapes."""
+    if isinstance(body, dict) and "data" in body and set(body) <= {"data", "links", "meta"}:
+        return body["data"]
+    return body
+
+
+class LaravelApi:
+    """Tiny read-only client for the Laravel API. The user's Sanctum token is forwarded, so Laravel does the authorising."""
+    def __init__(self, base_url: str, token: str | None = None, client: httpx.Client | None = None):
+        self.base = base_url.rstrip("/")
+        self.headers = {"Accept": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})}
+        self.http = client or httpx.Client(timeout=10)
+
+    def get(self, key: str, params: dict | None = None, *, none_if_missing: bool = False, **fmt) -> Any:
+        path = LARAVEL_PATHS[key].format(**fmt)
+        r = self.http.get(f"{self.base}{path}", params={k: v for k, v in (params or {}).items() if v is not None}, headers=self.headers)
+        if r.status_code == 200:
+            return unwrap(r.json())
+        text = r.text[:300]
+        if r.status_code in (404, 405) and ("could not be found" in text or r.status_code == 405):
+            raise Unavailable(f"the ERP has no endpoint {path} yet")            # route does not exist (Laravel's own message)
+        if r.status_code == 404 and none_if_missing:
+            return None                                                         # the record does not exist / is not yours
+        if r.status_code == 404:
+            raise ErpError(f"ERP returned 404 for {path}")
+        if r.status_code in (401, 403):
+            raise ErpError(f"the ERP refused access ({r.status_code}) to {path}")
+        raise ErpError(f"ERP returned {r.status_code} for {path}")
+
+
+def _need(d: Any, keys: tuple[str, ...], what: str) -> dict:
+    if not isinstance(d, dict) or any(k not in d for k in keys):
+        raise Unavailable(f"the ERP's {what} answer does not have the expected fields yet")
+    return d
+
+
+class LaravelSource:
+    demo = False
+
+    def __init__(self, api: LaravelApi):
+        self.api = api
+
+    # ---------- finance (admin) ----------
+    def finance_summary(self, start: date, end: date) -> dict:
+        d = _need(self.api.get("finance_summary", {"from": str(start), "to": str(end)}), ("revenue", "cogs", "gross_profit", "expenses", "net_profit", "orders", "procurement_spend"), "finance summary")
+        return {k: float(d[k] or 0) for k in ("revenue", "cogs", "gross_profit", "expenses", "net_profit", "procurement_spend")} | {"orders": int(d["orders"] or 0)}
+
+    def procurement(self, start: date, end: date) -> dict:
+        return _need(self.api.get("procurement", {"from": str(start), "to": str(end)}), ("total", "po_count", "by_vendor"), "procurement")
+
+    def open_purchase_orders(self) -> list[dict]:
+        return self.api.get("purchase_orders", {"status": "open", "limit": 15}) or []
+
+    def revenue(self, start: date, end: date) -> dict:
+        return _need(self.api.get("revenue", {"from": str(start), "to": str(end)}), ("total", "order_count"), "revenue")
+
+    def expenses(self, start: date, end: date) -> dict:
+        return _need(self.api.get("expenses", {"from": str(start), "to": str(end)}), ("total", "by_category"), "expenses")
+
+    def receivables(self) -> dict:
+        return _need(self.api.get("receivables"), ("total_outstanding", "count", "overdue_count", "invoices"), "receivables")
+
+    # ---------- manager (stock, suppliers, restock) ----------
+    def stock_level(self, term: str, limit: int = 8) -> list[dict]:
+        return self.api.get("inventory_search", {"q": term, "limit": limit}) or []
+
+    def low_stock(self, threshold: float) -> dict:
+        return _need(self.api.get("low_stock", {"max_quantity": threshold}), ("basis", "count", "items"), "low stock")
+
+    def suppliers(self, query: str | None, limit: int = 10) -> list[dict]:
+        return self.api.get("suppliers", {"q": query, "limit": limit}) or []
+
+    def supplier_performance(self, name: str) -> dict | None:
+        return self.api.get("supplier_performance", {"name": name}, none_if_missing=True)
+
+    def pending_restock_requests(self) -> list[dict]:
+        return self.api.get("restock_requests", {"status": "pending", "limit": 15}) or []
+
+    # ---------- customer ----------
+    def search_products(self, term: str, category: str | None, limit: int = 8) -> list[dict]:
+        return self.api.get("catalog_search", {"q": term, "category": category, "limit": limit}) or []
+
+    # customer_id is ignored on purpose: Laravel identifies the customer from the TOKEN, never from a parameter.
+    def my_orders(self, customer_id: str, limit: int = 5) -> list[dict]:
+        return self.api.get("my_orders", {"limit": limit}) or []
+
+    def order_by_number(self, customer_id: str, order_number: str) -> dict | None:
+        return self.api.get("my_order", none_if_missing=True, order_number=order_number)

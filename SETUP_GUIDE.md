@@ -18,7 +18,7 @@ py -m venv venv                  (only the first time; later skip this line)
 venv\Scripts\activate            (the prompt must start with (venv))
 pip install -r requirements.txt
 copy .env.example .env           (only if you do not have a .env yet; then edit it)
-python -m pytest -q              (35 passed)
+python -m pytest -q              (49 passed)
 uvicorn app.main:app --reload --port 8000
 ```
 In `.env`: `GEMINI_API_KEY=...`, `GEMINI_MODEL=gemini-3.5-flash-lite,gemini-3.8-flash` (first = tried first, second = backup),

@@ -99,7 +99,7 @@ Mobile apps: ignore `actions[].label` styling, map `id` → a native screen your
 | `backend/app/tools.py` | read-only tools Gemini may call (+ system prompts) | Only if your rule needs data the bot doesn't fetch yet |
 | `backend/app/erp.py` | all data access (`SupabaseSource` real, `MockSource` demo); table names in `SCHEMA` | Only to add a data method for a new tool |
 | `backend/app/main.py`, `llm.py` | API + Gemini loop | No |
-| `backend/tests/test_chatbots.py` | tests (35 passing) | **Yes** (add a test for your rule) |
+| `backend/tests/test_chatbots.py` | tests (49 passing) | **Yes** (add a test for your rule) |
 | `src/chatbot/actionRoutes.js` | maps action id → destination screen | **Yes** (the only frontend file you must edit) |
 | `src/chatbot/ChatWidget.jsx` | renders chat + buttons | No |
 | `src/admin/layout.jsx` + `AdminApp.jsx` | owner-console tabs / routing | Only if your screen is a new console tab |

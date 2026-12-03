@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from .actions import REGISTRY, suggest_actions
 from .auth import Auth, authenticate_admin, authenticate_customer, authenticate_manager
 from .config import Settings, get_settings
-from .erp import ErpError, MockSource, Postgrest, SupabaseSource
+from .erp import ErpError, LaravelApi, LaravelSource, MockSource, Postgrest, SupabaseSource
 from .llm import make_client, run_chat
 from .tools import ADMIN_SYSTEM, ADMIN_TOOLS, CUSTOMER_SYSTEM, CUSTOMER_TOOLS, MANAGER_SYSTEM, MANAGER_TOOLS, Ctx
 
@@ -75,6 +75,10 @@ def _rate_limit(key: str, s: Settings):
 def _source(s: Settings, auth: Auth):
     if s.aura_demo_mode:
         return MockSource()
+    if s.erp_provider == "laravel":
+        if not s.laravel_api_url:
+            raise HTTPException(503, "ERP connection is not configured.")
+        return LaravelSource(LaravelApi(s.laravel_api_url, auth.token))
     if not (s.supabase_url and s.supabase_anon_key):
         raise HTTPException(503, "ERP connection is not configured.")
     return SupabaseSource(Postgrest(s.supabase_url, s.supabase_anon_key, auth.token))
@@ -160,4 +164,4 @@ def action_click(body: ClickIn, authorization: str | None = Header(None), s: Set
 
 @app.get("/health")
 def health(s: Settings = Depends(get_settings)):
-    return {"ok": True, "demo_mode": s.aura_demo_mode, "model": s.gemini_model, "gemini_key_set": bool(s.gemini_api_key)}
+    return {"ok": True, "demo_mode": s.aura_demo_mode, "erp_provider": s.erp_provider, "model": s.gemini_model, "gemini_key_set": bool(s.gemini_api_key)}

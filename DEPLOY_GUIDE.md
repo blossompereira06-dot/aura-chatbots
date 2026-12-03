@@ -53,6 +53,10 @@ Hobby plan = personal, non-commercial use only: fine for a college project.
 3. In Supabase -> **Authentication -> URL Configuration**, add your frontend URL.
 4. Never put the `service_role` key in Vercel or GitHub.
 
+## Using the Laravel backend (later)
+On the backend project set `ERP_PROVIDER=laravel`, `LARAVEL_API_URL=https://<laravel-api>` and `AURA_DEMO_MODE=false`, then redeploy.
+The Laravel API must be on a **public address**: Vercel cannot reach a Laravel running on a laptop. Details: `LARAVEL_API_GUIDE.md`.
+
 ## Safety of a public demo
 - Anyone with the link can use the chatbot, which uses **your** Gemini quota (there is a rate limit of 20 messages/minute, shared in demo mode). Share the link only with people you trust.
 - Never switch demo mode on with a database that holds real data.

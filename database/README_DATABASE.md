@@ -1,9 +1,12 @@
+> **YOUR OWN SANDBOX ONLY.** Never run `010`, `011`, `012` or `013` on the team's shared Supabase database: they alter shared tables, insert fake data, and `012` DELETES rows. Their table names also differ from the real schema (see `../DATA_MAP.md`). For the shared database use only `shared_db_readonly_checks.sql` (SELECT only).
+
 # Your own AURA database (Supabase / PostgreSQL), step by step
 
 You will build **your own** sandbox database, separate from the team's, so you can work alone now and combine later.
 Everything here was tested on a clean PostgreSQL 16 database; the chatbot code was run against it through PostgREST (the same layer Supabase uses).
 
 ## What you get
+(sandbox data on my guessed table names, useful for demos and for testing the bots while the real data layer is being built)
 | Piece | What it is |
 |---|---|
 | Rhea's ERP tables | vendors, purchase orders, inventory, restock requests, vendor evaluations (her migrations 001-008) |

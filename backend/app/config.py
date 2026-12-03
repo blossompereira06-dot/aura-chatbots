@@ -7,6 +7,8 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
+    erp_provider: str = "supabase"          # "supabase" (PostgREST) or "laravel" (the team's Laravel API)
+    laravel_api_url: str = ""               # e.g. https://erp.example.com  (no trailing slash)
     supabase_url: str = ""
     supabase_anon_key: str = ""
     admin_chat_roles: str = "admin"
