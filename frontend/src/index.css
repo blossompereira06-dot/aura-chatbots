@@ -4,7 +4,32 @@
 
 @layer base {
   body {
-    @apply bg-slate-50 text-slate-900 antialiased font-sans;
+    @apply bg-page text-slate-900 antialiased;
+    font-family: 'Urbanist Variable', ui-sans-serif, system-ui, sans-serif;
+  }
+}
+
+/* Sidebar: the open page is a light tab that opens into the page, with rounded inner corners (same as the ERP). */
+.nav-tab::before,
+.nav-tab::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  width: 20px;
+  height: 20px;
+}
+.nav-tab::before {
+  bottom: 100%;
+  background: radial-gradient(circle at 0 0, transparent 19.5px, theme('colors.page') 20px);
+}
+.nav-tab::after {
+  top: 100%;
+  background: radial-gradient(circle at 0 100%, transparent 19.5px, theme('colors.page') 20px);
+}
+/* No room for the picture on low screens. */
+@media (max-height: 680px) {
+  .nav-art {
+    display: none;
   }
 }
 
@@ -14,12 +39,12 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #eeecf8;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #c1bed8;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #8e8bab;
 }

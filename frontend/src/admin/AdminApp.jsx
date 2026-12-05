@@ -5,7 +5,7 @@ import { Toast } from './ui';
 import DashboardPage from './pages/DashboardPage';
 import UsersPage from './pages/UsersPage';
 import ProductsPage from './pages/ProductsPage';
-import ProcurementPage from './pages/ProcurementPage';
+import ProcurementPage from '../modules/procurement/pages/ProcurementPage';
 import FinancePage from './pages/FinancePage';
 import ReportsPage from './pages/ReportsPage';
 import SettingsPage from './pages/SettingsPage';
@@ -114,30 +114,28 @@ export default function AdminApp({ role = 'admin', user, getToken, onSignOut }) 
 
   if (!allowed.length) {                                      // e.g. role 'buyer', or role not loaded
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-8 max-w-md text-center">
-          <h1 className="text-xl font-bold text-slate-900">No access to this console</h1>
-          <p className="text-sm text-slate-500 mt-2">Your account (role: {String(role)}) is not allowed to open the owner console. Ask the store owner to change your role.</p>
-          <button onClick={signOut} className="mt-6 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium">Sign out</button>
+      <div className="min-h-screen bg-page flex items-center justify-center p-6">
+        <div className="bg-white rounded-[26px] p-8 max-w-md text-center">
+          <h1 className="text-2xl font-bold text-ink-900">No access to this console</h1>
+          <p className="text-sm text-ink-500 mt-2">Your account (role: {String(role)}) is not allowed to open the owner console. Ask the store owner to change your role.</p>
+          <button onClick={signOut} className="mt-6 bg-gradient-to-r from-iris-600 to-iris-500 text-white px-5 py-2 rounded-full text-sm font-semibold">Sign out</button>
         </div>
       </div>
     );
   }
 
-  const procurementSpend = pos.filter((p) => p.status !== 'Cancelled').reduce((s, p) => s + p.amount, 0);
-
   const pages = {
     dashboard: <DashboardPage products={products} pos={pos} invoices={invoices} onNavigate={navigate} />,
     users: <UsersPage users={users} onToggleStatus={toggleUser} onSaveUser={saveUser} />,
     products: <ProductsPage products={products} onSaveProduct={saveProduct} onToggleProduct={toggleProduct} />,
-    procurement: <ProcurementPage pos={pos} onSetPOStatus={setPOStatus} highlight={params.po} />,
-    finance: <FinancePage initialTab={params.tab} expenses={expenses} invoices={invoices} procurementSpend={procurementSpend} onMarkPaid={markPaid} onAddExpense={addExpense} />,
+    procurement: <ProcurementPage user={me} />,
+    finance: <FinancePage initialTab={params.tab} expenses={expenses} invoices={invoices} pos={pos} onMarkPaid={markPaid} onAddExpense={addExpense} />,
     reports: <ReportsPage products={products} pos={pos} />,
     settings: <SettingsPage onSaved={() => notify('Settings saved')} />,
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-page flex">
       <Sidebar route={route} onNavigate={navigate} allowed={allowed} isCollapsed={isCollapsed} setIsCollapsed={setIsCollapsed}
         isMobileOpen={isMobileOpen} setIsMobileOpen={setIsMobileOpen} />
       <div className={`flex-1 min-w-0 flex flex-col transition-all duration-300 ${isCollapsed ? 'md:pl-20' : 'md:pl-64'}`}>

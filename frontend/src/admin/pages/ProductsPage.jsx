@@ -1,7 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { Plus } from 'lucide-react';
-import { Card, PageHead, DataTable, Tag, Btn, Input, Select, Tabs, FormModal, inr } from '../ui';
+import { Page, Card, PageHead, Toolbar, DataTable, Tag, Btn, SearchBox, Select, Tabs, FormModal, StatusBadge, Avatar, inr } from '../ui';
 import { stockStatus } from '../data';
+
+const stockCell = (p) => <span className={stockStatus(p) === 'In Stock' ? '' : stockStatus(p) === 'Low Stock' ? 'font-semibold text-amber-600' : 'font-semibold text-rose-600'}>{p.stock}</span>;
 
 export default function ProductsPage({ products, onSaveProduct, onToggleProduct }) {
   const [tab, setTab] = useState('Products');
@@ -20,29 +22,30 @@ export default function ProductsPage({ products, onSaveProduct, onToggleProduct 
   ];
   const filtered = products.filter((p) =>
     (p.name + p.sku).toLowerCase().includes(q.toLowerCase()) && (cat === 'All categories' || p.category === cat));
+  const nameCell = (p) => <span className="flex items-center gap-3"><Avatar name={p.name} size="w-9 h-9 text-xs" />{p.name}</span>;
 
   return (
-    <div className="space-y-6">
+    <Page>
       <PageHead title="Products & Inventory" sub="Product master data and stock visibility.">
-        <Btn variant="primary" onClick={() => setModal({})}><Plus className="w-4 h-4" /> Add Product</Btn>
+        <Btn variant="primary" onClick={() => setModal({})}><Plus className="h-4 w-4" /> Add Product</Btn>
       </PageHead>
       <Tabs list={['Products', 'Inventory']} value={tab} onChange={setTab} />
 
       {tab === 'Products' ? (
         <>
-          <div className="flex gap-3 items-center flex-wrap">
-            <Input placeholder="Search product or SKU" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Toolbar>
+            <SearchBox className="w-full sm:w-72" placeholder="Search product or SKU" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} />
             <Select aria-label="Filter by category" value={cat} onChange={(e) => setCat(e.target.value)}>
               <option>All categories</option>
               {categories.map((c) => <option key={c}>{c}</option>)}
             </Select>
-          </div>
+          </Toolbar>
           <Card flush>
             <DataTable
               headers={['Product', 'SKU', 'Category', 'Price', 'Stock', 'Reorder level', 'Status', 'Actions']}
               empty="No products match your filters."
               rows={filtered.map((p) => [
-                p.name, p.sku, p.category, inr(p.price), p.stock, p.reorder,
+                nameCell(p), p.sku, <StatusBadge key="c" tone="violet" label={p.category} />, inr(p.price), stockCell(p), p.reorder,
                 <Tag key="s">{p.active ? 'Active' : 'Inactive'}</Tag>,
                 <span key="a" className="flex gap-2">
                   <Btn onClick={() => setModal({ product: p })}>Edit</Btn>
@@ -55,7 +58,7 @@ export default function ProductsPage({ products, onSaveProduct, onToggleProduct 
       ) : (
         <Card flush>
           <DataTable headers={['Product', 'Stock', 'Reorder level', 'Status']}
-            rows={products.map((p) => [p.name, p.stock, p.reorder, <Tag key="s">{stockStatus(p)}</Tag>])} />
+            rows={products.map((p) => [nameCell(p), stockCell(p), p.reorder, <Tag key="s">{stockStatus(p)}</Tag>])} />
         </Card>
       )}
 
@@ -64,6 +67,6 @@ export default function ProductsPage({ products, onSaveProduct, onToggleProduct 
           submitLabel={modal.product ? 'Save changes' : 'Add product'} onClose={() => setModal(null)}
           onSubmit={(v) => { onSaveProduct(v, modal.product?.sku); setModal(null); }} />
       )}
-    </div>
+    </Page>
   );
 }
